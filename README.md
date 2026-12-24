@@ -20,7 +20,7 @@
 
 Lissajous is a real-time audio visualizer written in Rust. It listens to whatever your PC is playing (music, a video, a game) and draws it live as waves, spectrum bars and moving shapes, using only text characters.
 
-> **Status:** early development. It can already show whatever your PC is playing as an oscilloscope and as level meters; the other views come next. See the [roadmap](#roadmap).
+> **Status:** early development. It can already show whatever your PC is playing as a Lissajous figure, an oscilloscope and level meters; the other views come next. See the [roadmap](#roadmap).
 
 ## The name
 
@@ -65,7 +65,7 @@ Linux sound servers offer a "monitor" for each output: a live copy of what it is
 - [x] Capture system audio
 - [x] Terminal interface and level meters
 - [x] Oscilloscope
-- [ ] Lissajous
+- [x] Lissajous
 - [ ] Spectrum
 - [ ] Spectrogram and dashboard
 - [ ] Configuration and themes
@@ -81,9 +81,10 @@ Then play some music.
 
 | Key | Action |
 | --- | --- |
-| `1` / `2` | Meters / oscilloscope |
+| `1` / `2` / `3` | Meters / oscilloscope / Lissajous |
 | `Tab` | Next view |
-| `+` / `-` | Make the wave larger or smaller |
+| `+` / `-` | Make the picture larger or smaller (not the meters) |
+| `r` | Turn the Lissajous figure by 45° |
 | `Space` | Freeze the picture |
 | `q` / `Esc` | Quit |
 
