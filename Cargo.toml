@@ -8,4 +8,5 @@ color-eyre = "0.6.5"
 cpal = { version = "0.18.2", features = ["pulseaudio"] }
 nix = { version = "0.32.0", default-features = false, features = ["signal"] }
 ratatui = "0.30.2"
+realfft = "3.5.1"
 rtrb = "0.4.1"
