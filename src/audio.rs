@@ -8,6 +8,7 @@ use std::sync::mpsc;
 use color_eyre::eyre::{OptionExt, Result, WrapErr};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, HostId, StreamConfig};
+use nix::sys::signal::{SigSet, SigmaskHow};
 use rtrb::{Consumer, RingBuffer};
 
 /// One moment of stereo audio: `[left, right]`.
@@ -31,11 +32,13 @@ pub struct Capture {
 impl Capture {
     /// Starts recording what the default output is playing.
     pub fn default_output() -> Result<Self> {
-        let host = pulseaudio()?;
-        let output = host
-            .default_output_device()
-            .ok_or_eyre("no default audio output found")?;
-        Self::output(&host, output.id()?.id())
+        with_signals_blocked(|| {
+            let host = pulseaudio()?;
+            let output = host
+                .default_output_device()
+                .ok_or_eyre("no default audio output found")?;
+            Self::output(&host, output.id()?.id())
+        })?
     }
 
     /// Starts recording what the output with this PulseAudio name is playing.
@@ -117,6 +120,18 @@ impl Capture {
     }
 }
 
+/// Runs `start` so that the threads it creates never receive signals.
+///
+/// The PulseAudio client treats a signal on its thread as a lost connection. Resizing
+/// the terminal sends one (SIGWINCH), so without this a resize could end the recording.
+fn with_signals_blocked<T>(start: impl FnOnce() -> T) -> Result<T> {
+    // New threads inherit the signal mask of the thread that creates them.
+    let previous = SigSet::all().thread_swap_mask(SigmaskHow::SIG_SETMASK)?;
+    let result = start();
+    previous.thread_set_mask()?;
+    Ok(result)
+}
+
 fn pulseaudio() -> Result<cpal::Host> {
     cpal::host_from_id(HostId::PulseAudio)
         .wrap_err("could not connect to PulseAudio (on PipeWire, is pipewire-pulse running?)")
@@ -188,6 +203,18 @@ mod tests {
         capture.check().unwrap();
         capture.read_into(&mut frames);
         frames
+    }
+
+    #[test]
+    fn audio_threads_do_not_receive_signals() {
+        use nix::sys::signal::Signal::SIGWINCH;
+
+        let blocked = || SigSet::thread_get_mask().unwrap().contains(SIGWINCH);
+        let in_new_thread =
+            with_signals_blocked(|| thread::spawn(blocked).join().unwrap()).unwrap();
+
+        assert!(in_new_thread);
+        assert!(!blocked(), "this thread should still receive signals");
     }
 
     /// Makes no audible sound.
