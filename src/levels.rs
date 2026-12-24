@@ -1,11 +1,9 @@
 //! Loudness measurements.
 
-use std::fmt;
-
 use crate::audio::Frame;
 
-/// Anything quieter than this is shown as silence.
-const FLOOR_DB: f32 = -90.0;
+/// The quietest level we tell apart. Anything below it counts as silence.
+pub const SILENCE_DB: f32 = -90.0;
 
 /// Peak and RMS level of one channel, as linear amplitude (1.0 is full scale).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -37,24 +35,9 @@ impl Levels {
     }
 }
 
-impl fmt::Display for Levels {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "peak {}  rms {}", Db(self.peak), Db(self.rms))
-    }
-}
-
-/// Formats a linear amplitude as decibels, always with the same width.
-struct Db(f32);
-
-impl fmt::Display for Db {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let db = 20.0 * self.0.log10();
-        if db < FLOOR_DB {
-            write!(f, " -inf dB")
-        } else {
-            write!(f, "{db:5.1} dB")
-        }
-    }
+/// Converts a linear amplitude to decibels, never below [`SILENCE_DB`].
+pub fn to_db(amplitude: f32) -> f32 {
+    (20.0 * amplitude.log10()).max(SILENCE_DB)
 }
 
 #[cfg(test)]
@@ -91,9 +74,9 @@ mod tests {
     }
 
     #[test]
-    fn decibels_keep_a_constant_width() {
-        assert_eq!(Db(1.0).to_string(), "  0.0 dB");
-        assert_eq!(Db(0.1).to_string(), "-20.0 dB");
-        assert_eq!(Db(0.0).to_string(), " -inf dB");
+    fn converts_to_decibels() {
+        assert_eq!(to_db(1.0), 0.0);
+        assert!((to_db(0.1) + 20.0).abs() < 1e-3);
+        assert_eq!(to_db(0.0), SILENCE_DB);
     }
 }
