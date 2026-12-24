@@ -11,6 +11,7 @@ use ratatui::widgets::Widget;
 use ratatui::widgets::canvas::{Canvas, Painter, Shape};
 
 use crate::audio::Frame;
+use crate::theme::Theme;
 
 /// How long the trail is, in milliseconds.
 pub const TRAIL_MS: usize = 100;
@@ -20,7 +21,6 @@ pub const TRAIL_MS: usize = 100;
 const FADE_STEPS: usize = 8;
 /// Brightness of the oldest part of the trail.
 const OLDEST_BRIGHTNESS: f32 = 0.15;
-const COLOR: [f32; 3] = [120.0, 250.0, 170.0];
 
 pub struct Lissajous<'a> {
     /// The trail, oldest first.
@@ -28,6 +28,7 @@ pub struct Lissajous<'a> {
     pub gain: f32,
     /// Turns the figure by 45°, so that equal channels make a vertical line.
     pub rotated: bool,
+    pub theme: &'a Theme,
 }
 
 impl Lissajous<'_> {
@@ -76,7 +77,7 @@ impl Widget for Lissajous<'_> {
                 ]
             };
             for (name, x, y) in labels {
-                buf.set_string(x, y, name, Color::DarkGray);
+                buf.set_string(x, y, name, self.theme.labels);
             }
         }
     }
@@ -90,6 +91,14 @@ struct Trail<'a> {
 }
 
 impl Trail<'_> {
+    /// The colour of a part of the trail, from step 0 (oldest) to `FADE_STEPS - 1` (newest).
+    fn fade(&self, step: usize) -> Color {
+        let age = step as f32 / (FADE_STEPS - 1) as f32;
+        // Squared, so that only the newest part is really bright.
+        let brightness = OLDEST_BRIGHTNESS + (1.0 - OLDEST_BRIGHTNESS) * age * age;
+        self.figure.theme.lissajous.dimmed(brightness)
+    }
+
     fn dot(&self, frame: Frame) -> (i32, i32) {
         let [x, y] = self.figure.position(frame);
         // Both axes round the same way, so that equal channels stay on the diagonal.
@@ -104,7 +113,7 @@ impl Shape for Trail<'_> {
         let Some(&first) = frames.first() else {
             // Without any audio, rest in the centre like silence does.
             let (x, y) = self.dot([0.0; 2]);
-            painter.paint(x as usize, y as usize, fade(FADE_STEPS - 1));
+            painter.paint(x as usize, y as usize, self.fade(FADE_STEPS - 1));
             return;
         };
         // Newer parts are drawn later, so they end up on top.
@@ -115,20 +124,11 @@ impl Shape for Trail<'_> {
                 painter,
                 previous,
                 current,
-                fade(index * FADE_STEPS / frames.len()),
+                self.fade(index * FADE_STEPS / frames.len()),
             );
             previous = current;
         }
     }
-}
-
-/// The colour of a part of the trail, from step 0 (oldest) to `FADE_STEPS - 1` (newest).
-fn fade(step: usize) -> Color {
-    let age = step as f32 / (FADE_STEPS - 1) as f32;
-    // Squared, so that only the newest part is really bright.
-    let brightness = OLDEST_BRIGHTNESS + (1.0 - OLDEST_BRIGHTNESS) * age * age;
-    let [red, green, blue] = COLOR.map(|value| (value * brightness) as u8);
-    Color::Rgb(red, green, blue)
 }
 
 /// Draws a line between two dots, including both ends.
@@ -160,6 +160,7 @@ mod tests {
             frames,
             gain,
             rotated,
+            theme: &Theme::default(),
         };
         figure.render(buf.area, &mut buf);
         buf

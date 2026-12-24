@@ -9,6 +9,7 @@ use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdat
 use ratatui::crossterm::{execute, queue};
 
 use crate::audio::{Capture, Frame};
+use crate::config::Config;
 use crate::ui::Ui;
 
 const FRAME_TIME: Duration = Duration::from_nanos(1_000_000_000 / 60);
@@ -27,9 +28,9 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(capture: Capture) -> Self {
+    pub fn new(capture: Capture, config: &Config) -> Self {
         Self {
-            ui: Ui::new(capture.device_name(), capture.sample_rate()),
+            ui: Ui::new(capture.device_name(), capture.sample_rate(), config),
             capture,
             new_audio: Vec::new(),
             last_audio: Instant::now(),

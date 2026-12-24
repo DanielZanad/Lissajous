@@ -8,6 +8,7 @@ use ratatui::style::Color;
 
 use crate::levels::{SILENCE_DB, to_db};
 use crate::pitch::{self, Band};
+use crate::theme::{Gradient, Theme};
 
 /// The level at the bottom of the bars. The top is 0 dB.
 const MIN_DB: f32 = -80.0;
@@ -21,9 +22,6 @@ const PEAK_FALL: f32 = 30.0;
 
 /// Partly filled cells, from empty to full in steps of one eighth.
 const EIGHTHS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
-
-const BOTTOM_COLOR: [f32; 3] = [70.0, 130.0, 240.0];
-const TOP_COLOR: [f32; 3] = [250.0, 120.0, 190.0];
 
 #[derive(Default)]
 pub struct Spectrum {
@@ -83,7 +81,7 @@ impl Spectrum {
     }
 
     /// Draws the bars, with all levels raised by `gain_db`.
-    pub fn render(&self, gain_db: f32, area: Rect, buf: &mut Buffer) {
+    pub fn render(&self, theme: &Theme, gain_db: f32, area: Rect, buf: &mut Buffer) {
         if area.is_empty() {
             return;
         }
@@ -97,9 +95,9 @@ impl Spectrum {
                 band.highest(&self.levels, db).unwrap_or(SILENCE_DB) + gain_db
             };
             let (db, peak_db) = (highest(|level| level.db), highest(|level| level.peak_db));
-            render_bar(db, peak_db, layout.bar(index), buf);
+            render_bar(&theme.spectrum, db, peak_db, layout.bar(index), buf);
         }
-        render_labels(&layout, labels, buf);
+        render_labels(&layout, theme.labels, labels, buf);
     }
 }
 
@@ -148,7 +146,7 @@ impl BarLayout {
     }
 }
 
-fn render_bar(db: f32, peak_db: f32, area: Rect, buf: &mut Buffer) {
+fn render_bar(colors: &Gradient, db: f32, peak_db: f32, area: Rect, buf: &mut Buffer) {
     let height = f32::from(area.height);
     let end = |db: f32| (1.0 - db / MIN_DB).clamp(0.0, 1.0) * height;
     let bar_end = end(db);
@@ -162,7 +160,7 @@ fn render_bar(db: f32, peak_db: f32, area: Rect, buf: &mut Buffer) {
         } else {
             EIGHTHS[filled]
         };
-        let color = color((f32::from(row) + 0.5) / height);
+        let color = colors.at((f32::from(row) + 0.5) / height);
         for x in area.left()..area.right() {
             buf[(x, area.bottom() - 1 - row)]
                 .set_symbol(symbol)
@@ -171,16 +169,8 @@ fn render_bar(db: f32, peak_db: f32, area: Rect, buf: &mut Buffer) {
     }
 }
 
-/// The colour at a height from 0 (bottom) to 1 (top).
-fn color(height: f32) -> Color {
-    let [red, green, blue] = std::array::from_fn(|i| {
-        (BOTTOM_COLOR[i] + (TOP_COLOR[i] - BOTTOM_COLOR[i]) * height) as u8
-    });
-    Color::Rgb(red, green, blue)
-}
-
 /// Names some frequencies, skipping those that would touch another name.
-fn render_labels(layout: &BarLayout, area: Rect, buf: &mut Buffer) {
+fn render_labels(layout: &BarLayout, color: Color, area: Rect, buf: &mut Buffer) {
     if area.is_empty() || layout.count == 0 {
         return;
     }
@@ -194,7 +184,7 @@ fn render_labels(layout: &BarLayout, area: Rect, buf: &mut Buffer) {
         let end = start + width;
         let free = taken.iter().all(|&(from, to)| end < from || start > to);
         if free && end <= area.right() {
-            buf.set_string(start, area.y, name, Color::DarkGray);
+            buf.set_string(start, area.y, name, color);
             taken.push((start, end));
         }
     }
@@ -224,7 +214,7 @@ mod tests {
 
     fn render(spectrum: &Spectrum, gain_db: f32) -> Buffer {
         let mut buf = Buffer::empty(AREA);
-        spectrum.render(gain_db, AREA, &mut buf);
+        spectrum.render(&Theme::default(), gain_db, AREA, &mut buf);
         buf
     }
 
@@ -314,7 +304,7 @@ mod tests {
         for width in 0..200 {
             let area = Rect::new(0, 0, width, 5);
             let mut buf = Buffer::empty(area);
-            Spectrum::default().render(0.0, area, &mut buf);
+            Spectrum::default().render(&Theme::default(), 0.0, area, &mut buf);
             let line: String = (0..width).map(|x| buf[(x, 4)].symbol()).collect();
             for word in line.split_whitespace() {
                 assert!(

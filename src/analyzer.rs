@@ -8,7 +8,7 @@ use realfft::{RealFftPlanner, RealToComplex};
 
 use crate::audio::Frame;
 
-/// How much sound is analysed at once, at least. This gives 2048 samples at 48 kHz.
+/// How much sound is analysed at once by default, at least. This gives 2048 samples at 48 kHz.
 ///
 /// More time separates low notes better, but reacts more slowly.
 const MIN_BLOCK_SECONDS: f32 = 0.04;
@@ -31,10 +31,13 @@ pub struct Analyzer {
 }
 
 impl Analyzer {
-    pub fn new(sample_rate: u32) -> Self {
-        let size = ((sample_rate as f32 * MIN_BLOCK_SECONDS) as usize)
-            .max(2)
-            .next_power_of_two();
+    /// Analyses `size` frames at once, or as many as fit the sample rate.
+    pub fn new(sample_rate: u32, size: Option<usize>) -> Self {
+        let size = size.unwrap_or_else(|| {
+            ((sample_rate as f32 * MIN_BLOCK_SECONDS) as usize)
+                .max(2)
+                .next_power_of_two()
+        });
         let fft = RealFftPlanner::new().plan_fft_forward(size);
         let window: Vec<f32> = (0..size)
             .map(|i| 0.5 - 0.5 * (TAU * i as f32 / size as f32).cos())
@@ -127,13 +130,14 @@ mod tests {
     #[test]
     fn block_size_follows_the_sample_rate() {
         for (rate, size) in [(44_100, 2048), (48_000, 2048), (96_000, 4096), (8000, 512)] {
-            assert_eq!(Analyzer::new(rate).block_size(), size);
+            assert_eq!(Analyzer::new(rate, None).block_size(), size);
         }
+        assert_eq!(Analyzer::new(RATE, Some(8192)).block_size(), 8192);
     }
 
     #[test]
     fn finds_the_frequency_and_level_of_a_tone() {
-        let mut analyzer = Analyzer::new(RATE);
+        let mut analyzer = Analyzer::new(RATE, None);
         for index in [10, 43, 500] {
             let frequency = index as f32 * analyzer.spacing();
             let (found, amplitude) = strongest(analyzer.analyze(&tone(frequency, 0.5, 0.5)));
@@ -144,7 +148,7 @@ mod tests {
 
     #[test]
     fn a_tone_does_not_spill_far() {
-        let mut analyzer = Analyzer::new(RATE);
+        let mut analyzer = Analyzer::new(RATE, None);
         // Halfway between two frequencies, the worst case.
         let amplitudes = analyzer.analyze(&tone(100.5 * 48_000.0 / 2048.0, 1.0, 1.0));
         assert!(strongest(amplitudes).1 > 0.8);
@@ -158,7 +162,7 @@ mod tests {
 
     #[test]
     fn opposite_channels_do_not_cancel_out() {
-        let mut analyzer = Analyzer::new(RATE);
+        let mut analyzer = Analyzer::new(RATE, None);
         let frequency = 50.0 * analyzer.spacing();
         let (_, amplitude) = strongest(analyzer.analyze(&tone(frequency, 0.5, -0.5)));
         assert!((amplitude - 0.5).abs() < 0.001);
@@ -166,7 +170,7 @@ mod tests {
 
     #[test]
     fn missing_audio_is_silence() {
-        let mut analyzer = Analyzer::new(RATE);
+        let mut analyzer = Analyzer::new(RATE, None);
         analyzer.analyze(&tone(1000.0, 1.0, 1.0));
         assert!(analyzer.analyze(&[]).iter().all(|&a| a == 0.0));
         assert!(strongest(analyzer.analyze(&tone(1000.0, 1.0, 1.0)[..1000])).1 > 0.1);

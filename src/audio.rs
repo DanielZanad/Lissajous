@@ -5,7 +5,7 @@
 
 use std::sync::mpsc;
 
-use color_eyre::eyre::{OptionExt, Result, WrapErr};
+use color_eyre::eyre::{OptionExt, Result, WrapErr, bail};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, HostId, StreamConfig};
 use nix::sys::signal::{SigSet, SigmaskHow};
@@ -30,10 +30,15 @@ pub struct Capture {
 }
 
 impl Capture {
-    /// Starts recording what the default output is playing.
-    pub fn default_output() -> Result<Self> {
+    /// Starts recording what an output is playing: the one that `wanted` describes, or
+    /// the default one.
+    pub fn start(wanted: Option<&str>) -> Result<Self> {
         with_signals_blocked(|| {
             let host = pulseaudio()?;
+            if let Some(wanted) = wanted {
+                let outputs = list_outputs(&host)?;
+                return Self::output(&host, &choose(&outputs, wanted)?.name);
+            }
             let output = host
                 .default_output_device()
                 .ok_or_eyre("no default audio output found")?;
@@ -120,6 +125,70 @@ impl Capture {
     }
 }
 
+/// Something that plays sound, such as speakers or headphones.
+pub struct Output {
+    /// The name that PulseAudio uses.
+    pub name: String,
+    /// The name for people.
+    pub description: String,
+    pub is_default: bool,
+}
+
+/// Lists everything that [`Capture::start`] can listen to.
+pub fn outputs() -> Result<Vec<Output>> {
+    with_signals_blocked(|| list_outputs(&pulseaudio()?))?
+}
+
+fn list_outputs(host: &cpal::Host) -> Result<Vec<Output>> {
+    let default = match host.default_output_device() {
+        Some(device) => Some(device.id()?),
+        None => None,
+    };
+    host.output_devices()?
+        .map(|device| {
+            let id = device.id()?;
+            Ok(Output {
+                name: id.id().to_owned(),
+                description: device.to_string(),
+                is_default: default.as_ref() == Some(&id),
+            })
+        })
+        .collect()
+}
+
+/// Finds the only output with this name, or with this text anywhere in its names.
+fn choose<'a>(outputs: &'a [Output], wanted: &str) -> Result<&'a Output> {
+    if let Some(exact) = outputs.iter().find(|output| output.name == wanted) {
+        return Ok(exact);
+    }
+    let lowercase = wanted.to_lowercase();
+    let matches: Vec<&Output> = outputs
+        .iter()
+        .filter(|output| {
+            [&output.name, &output.description]
+                .iter()
+                .any(|name| name.to_lowercase().contains(&lowercase))
+        })
+        .collect();
+
+    let list = |outputs: &mut dyn Iterator<Item = &Output>| -> String {
+        outputs
+            .map(|output| format!("\n  {}", output.description))
+            .collect()
+    };
+    match matches[..] {
+        [output] => Ok(output),
+        [] => bail!(
+            "no output matches {wanted:?}. There are:{}",
+            list(&mut outputs.iter())
+        ),
+        _ => bail!(
+            "more than one output matches {wanted:?}:{}",
+            list(&mut matches.iter().copied())
+        ),
+    }
+}
+
 /// Runs `start` so that the threads it creates never receive signals.
 ///
 /// The PulseAudio client treats a signal on its thread as a lost connection. Resizing
@@ -203,6 +272,38 @@ mod tests {
         capture.check().unwrap();
         capture.read_into(&mut frames);
         frames
+    }
+
+    #[test]
+    fn chooses_an_output_by_part_of_its_name() {
+        let outputs = [
+            ("pci.hdmi1", "Graphics HDMI 1"),
+            ("pci.hdmi10", "Graphics HDMI 10"),
+            ("usb.dac", "Headphones"),
+        ]
+        .map(|(name, description)| Output {
+            name: name.into(),
+            description: description.into(),
+            is_default: false,
+        });
+        let chosen = |wanted| choose(&outputs, wanted).map(|output| output.name.as_str());
+
+        assert_eq!(chosen("headPHONES").unwrap(), "usb.dac");
+        assert_eq!(chosen("usb").unwrap(), "usb.dac");
+        // The full name is never ambiguous.
+        assert_eq!(chosen("pci.hdmi1").unwrap(), "pci.hdmi1");
+
+        let error = chosen("hdmi").unwrap_err().to_string();
+        assert!(
+            error.contains("more than one") && !error.contains("Headphones"),
+            "{error}"
+        );
+        let error = chosen("speaker").unwrap_err().to_string();
+        assert!(
+            error.contains("no output") && error.contains("Headphones"),
+            "{error}"
+        );
+        assert!(choose(&[], "speaker").is_err());
     }
 
     #[test]

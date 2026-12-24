@@ -9,6 +9,7 @@ use ratatui::widgets::canvas::{Canvas, Painter, Shape};
 
 use crate::audio::Frame;
 use crate::history::History;
+use crate::theme::Theme;
 
 /// How much time fits on the screen, in milliseconds: one full wave at 40 Hz.
 const WINDOW_MS: usize = 25;
@@ -20,8 +21,6 @@ const TRIGGER_LEVEL: f32 = 0.25;
 const SIMILAR_SWING: f32 = 0.9;
 /// Below this peak (-80 dB) there is nothing worth triggering on.
 const MIN_TRIGGER_PEAK: f32 = 1e-4;
-
-const COLORS: [Color; 2] = [Color::Rgb(90, 200, 250), Color::Rgb(250, 150, 200)];
 
 #[derive(Default)]
 pub struct Oscilloscope {
@@ -44,10 +43,11 @@ impl Oscilloscope {
     }
 
     /// Draws the waves, with the amplitude multiplied by `gain`.
-    pub fn render(&self, gain: f32, area: Rect, buf: &mut Buffer) {
+    pub fn render(&self, theme: &Theme, gain: f32, area: Rect, buf: &mut Buffer) {
         let halves: [Rect; 2] =
             Layout::vertical([Constraint::Fill(1), Constraint::Fill(1)]).areas(area);
-        for (channel, (half, name)) in halves.into_iter().zip(["L", "R"]).enumerate() {
+        let channels = [("L", theme.left), ("R", theme.right)];
+        for (channel, (half, (name, color))) in halves.into_iter().zip(channels).enumerate() {
             if half.is_empty() {
                 continue;
             }
@@ -55,6 +55,7 @@ impl Oscilloscope {
                 frames: &self.shown,
                 channel,
                 gain,
+                color: color.into(),
                 width: usize::from(half.width) * 2,
                 height: usize::from(half.height) * 4,
             };
@@ -62,7 +63,7 @@ impl Oscilloscope {
                 .marker(Marker::Braille)
                 .paint(|canvas| canvas.draw(&wave))
                 .render(half, buf);
-            buf.set_string(half.x, half.y, name, Color::DarkGray);
+            buf.set_string(half.x, half.y, name, theme.labels);
         }
     }
 }
@@ -72,6 +73,7 @@ struct Wave<'a> {
     frames: &'a [Frame],
     channel: usize,
     gain: f32,
+    color: Color,
     width: usize,
     height: usize,
 }
@@ -100,7 +102,7 @@ impl Shape for Wave<'_> {
                     (low.min(sample), high.max(sample))
                 });
             for y in self.row(high)..=self.row(low) {
-                painter.paint(x, y, COLORS[self.channel]);
+                painter.paint(x, y, self.color);
             }
         }
     }
@@ -245,7 +247,7 @@ mod tests {
     fn drawn(frames: Vec<Frame>, gain: f32) -> Vec<String> {
         let area = Rect::new(0, 0, 40, 10);
         let mut buf = Buffer::empty(area);
-        Oscilloscope { shown: frames }.render(gain, area, &mut buf);
+        Oscilloscope { shown: frames }.render(&Theme::default(), gain, area, &mut buf);
         area.rows()
             .map(|row| row.columns().map(|cell| buf[cell].symbol()).collect())
             .collect()

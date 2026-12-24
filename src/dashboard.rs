@@ -74,13 +74,13 @@ fn beside_square(area: Rect) -> [Rect; 2] {
 }
 
 /// Draws the title of a panel, and returns the area below it.
-pub fn render_title(name: &str, area: Rect, buf: &mut Buffer) -> Rect {
+pub fn render_title(name: &str, color: Color, area: Rect, buf: &mut Buffer) -> Rect {
     let [title, content] =
         Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
     if !title.is_empty() {
         let width = usize::from(title.width);
         let text = format!("{:─<width$}", format!("─ {name} "));
-        buf.set_stringn(title.x, title.y, text, width, Color::DarkGray);
+        buf.set_stringn(title.x, title.y, text, width, color);
     }
     content
 }
