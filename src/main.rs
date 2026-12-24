@@ -1,7 +1,10 @@
 mod app;
 mod audio;
+mod history;
 mod levels;
 mod meters;
+mod oscilloscope;
+mod ui;
 
 use std::io::{self, IsTerminal};
 
