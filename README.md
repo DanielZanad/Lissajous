@@ -1,0 +1,85 @@
+# Lissajous
+
+**See what your computer is playing, right in your terminal.**
+
+```text
+⡤⠖⠚⠉⠉⠉⠉⠉⠉⠉⠉⠙⠒⠒⠒⠒⠦⠤⠤⢄⣀⣀⣀⣀⡠⠤⠤⠴⠒⠒⠒⠒⠋⠉⠉⠉⠉⠉⠉⠉⠉⠓⠲⢤
+⠳⣄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⡤⠤⠖⠒⠋⠉⠉⠉⠉⠙⠒⠲⠤⢤⣀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⠞
+⠀⠈⠙⠢⣄⡀⠀⠀⣀⡤⠴⠒⠋⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠙⠒⠦⢤⣀⠀⠀⢀⣠⠔⠋⠁⠀
+⠀⠀⠀⠀⣠⠽⠛⠯⢄⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⡠⠽⠛⠯⣄⠀⠀⠀⠀
+⠀⢀⡴⠋⠁⠀⠀⠀⠀⠈⠙⠒⠤⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣠⠤⠒⠋⠁⠀⠀⠀⠀⠈⠙⢦⡀⠀
+⣰⠋⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠙⠲⠤⣄⡀⠀⠀⠀⠀⢀⣠⠤⠖⠋⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⣆
+⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣉⣹⠶⠶⣏⣉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸
+⠹⣄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣠⠴⠒⠋⠁⠀⠀⠀⠀⠈⠙⠒⠦⣄⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⠏
+⠀⠈⠳⣄⡀⠀⠀⠀⠀⢀⣠⠤⠒⠋⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠙⠒⠤⣄⡀⠀⠀⠀⠀⢀⣠⠞⠁⠀
+⠀⠀⠀⠀⠙⣲⣤⣖⠊⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠑⣲⣤⣖⠋⠀⠀⠀⠀
+⠀⢀⣠⠔⠋⠁⠀⠀⠉⠓⠲⠤⣄⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣠⠤⠖⠚⠉⠀⠀⠈⠙⠢⣄⡀⠀
+⡴⠋⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠓⠒⠦⠤⣄⣀⣀⣀⣀⣠⠤⠴⠒⠚⠉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⢦
+⠓⠦⢤⣀⣀⣀⣀⣀⣀⣀⣀⣠⠤⠤⠤⠤⠖⠒⠒⠊⠉⠉⠉⠉⠑⠒⠒⠲⠤⠤⠤⠤⣄⣀⣀⣀⣀⣀⣀⣀⣀⡤⠴⠚
+```
+
+Lissajous is a real-time audio visualizer written in Rust. It listens to whatever your PC is playing (music, a video, a game) and draws it live as waves, spectrum bars and moving shapes, using only text characters.
+
+> **Status:** early development. The design is done, but there is nothing to run yet. See the [roadmap](#roadmap).
+
+## The name
+
+Draw the left audio channel on the X axis and the right one on the Y axis, and stereo sound becomes a moving shape: a [Lissajous curve](https://en.wikipedia.org/wiki/Lissajous_curve). The figure above is what two pure tones in a 3:2 ratio, a perfect fifth, look like.
+
+## Planned features
+
+| View | What it shows |
+| --- | --- |
+| **Oscilloscope** | The sound wave itself, per channel |
+| **Spectrum** | Frequency bars, from bass to treble |
+| **Lissajous** | The stereo image as a moving shape |
+| **Spectrogram** | How frequencies change over time, in colour |
+| **Meters** | Loudness per channel |
+
+- **No audio setup:** it finds your current output by itself and doesn't use the microphone.
+- **Smooth and light:** designed for 60 FPS with low CPU use.
+- **At home in tiling window managers:** adapts to any window size and is fully keyboard-driven.
+- **Customisable:** colour themes and a simple config file.
+
+## How it works
+
+```text
+your music ──▶ PipeWire / PulseAudio ──▶ capture ──▶ analysis ──▶ terminal
+```
+
+Linux sound servers offer a "monitor" for each output: a live copy of what it is playing. Lissajous reads that copy, analyses it and redraws the screen many times per second.
+
+## Built with
+
+| | |
+| --- | --- |
+| [Rust](https://www.rust-lang.org) | Language |
+| [cpal](https://github.com/RustAudio/cpal) | Audio capture |
+| [ratatui](https://ratatui.rs) | Terminal interface |
+| [realfft](https://github.com/HEnquist/realfft) | Frequency analysis |
+| [rtrb](https://github.com/mgeier/rtrb) | Real-time-safe audio buffer |
+
+## Roadmap
+
+- [x] Design and technology choices
+- [ ] Capture system audio
+- [ ] Terminal interface and level meters
+- [ ] Oscilloscope
+- [ ] Lissajous
+- [ ] Spectrum
+- [ ] Spectrogram and dashboard
+- [ ] Configuration and themes
+- [ ] Polish and AUR package
+
+## Requirements
+
+- Linux with PipeWire (plus `pipewire-pulse`) or PulseAudio
+- A terminal with true colour and a font with Braille characters
+- To build: a recent stable Rust toolchain, `alsa-lib` and `pkgconf`
+
+It is developed on Arch Linux with i3 and Alacritty. Windows and macOS are not planned for now.
+
+## Inspired by
+
+- [cava](https://github.com/karlstav/cava), the classic terminal spectrum visualizer
+- [scope-tui](https://github.com/alemidev/scope-tui), an oscilloscope for the terminal
