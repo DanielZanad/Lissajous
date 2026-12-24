@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 use color_eyre::eyre::Result;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
+use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
+use ratatui::crossterm::{execute, queue};
 
 use crate::audio::{Capture, Frame};
 use crate::ui::Ui;
@@ -39,7 +41,7 @@ impl App {
         let mut next_frame = Instant::now();
         loop {
             self.read_audio()?;
-            terminal.draw(|frame| self.ui.draw(frame))?;
+            self.draw(terminal)?;
 
             // If drawing was too slow, skip frames instead of trying to catch up.
             next_frame = (next_frame + FRAME_TIME).max(Instant::now());
@@ -47,6 +49,15 @@ impl App {
                 return Ok(());
             }
         }
+    }
+
+    fn draw(&self, terminal: &mut DefaultTerminal) -> Result<()> {
+        // Asks the terminal to show the frame only once it is complete. Terminals that
+        // don't know this ignore it.
+        queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+        terminal.draw(|frame| self.ui.draw(frame))?;
+        execute!(terminal.backend_mut(), EndSynchronizedUpdate)?;
+        Ok(())
     }
 
     fn read_audio(&mut self) -> Result<()> {
