@@ -12,30 +12,37 @@ use ratatui::widgets::{Block, BorderType};
 use crate::audio;
 use crate::history::History;
 use crate::levels::Levels;
+use crate::lissajous::{self, Lissajous};
 use crate::meters::Meters;
 use crate::oscilloscope::Oscilloscope;
 
 const GAIN_STEP_DB: i32 = 3;
 const MAX_GAIN_DB: i32 = 36;
 
-/// Below this width, the list of views is hidden.
-const MIN_WIDTH_WITH_VIEWS: u16 = 56;
+const TITLE: &str = " Lissajous ";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum View {
     Meters,
     Oscilloscope,
+    Lissajous,
 }
 
 impl View {
     /// In key order: the first view is on key 1.
-    const ALL: [Self; 2] = [Self::Meters, Self::Oscilloscope];
+    const ALL: [Self; 3] = [Self::Meters, Self::Oscilloscope, Self::Lissajous];
 
     fn name(self) -> &'static str {
         match self {
             Self::Meters => "Meters",
             Self::Oscilloscope => "Oscilloscope",
+            Self::Lissajous => "Lissajous",
         }
+    }
+
+    /// Whether the gain changes this view. The meters always show the real level.
+    fn uses_gain(self) -> bool {
+        self != Self::Meters
     }
 
     fn next(self) -> Self {
@@ -51,6 +58,8 @@ pub struct Ui {
     view: View,
     frozen: bool,
     gain_db: i32,
+    /// Whether the Lissajous figure is turned by 45°.
+    rotated: bool,
     history: History,
     meters: Meters,
     oscilloscope: Oscilloscope,
@@ -64,6 +73,7 @@ impl Ui {
             view: View::Oscilloscope,
             frozen: false,
             gain_db: 0,
+            rotated: false,
             // A quarter of a second.
             history: History::new(sample_rate as usize / 4),
             meters: Meters::default(),
@@ -96,6 +106,7 @@ impl Ui {
             // "=" is "+" without Shift on many keyboards.
             KeyCode::Char('+' | '=') => self.change_gain(GAIN_STEP_DB),
             KeyCode::Char('-') => self.change_gain(-GAIN_STEP_DB),
+            KeyCode::Char('r') if self.view == View::Lissajous => self.rotated = !self.rotated,
             KeyCode::Char(digit @ '1'..='9') => {
                 let index = digit as usize - '1' as usize;
                 if let Some(&view) = View::ALL.get(index) {
@@ -116,45 +127,60 @@ impl Ui {
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(Style::new().fg(Color::DarkGray))
-            .title_top(Line::from(" Lissajous ").bold())
+            .title_top(Line::from(TITLE).bold())
             .title_top(self.keys(area.width).alignment(Alignment::Right))
             .title_bottom(format!(" {} ", self.source))
             .title_bottom(self.state().alignment(Alignment::Right));
         let inner = block.inner(area).inner(Margin::new(1, 0));
 
         frame.render_widget(block, area);
+        let gain = 10_f32.powf(self.gain_db as f32 / 20.0);
         match self.view {
             View::Meters => frame.render_widget(&self.meters, inner),
-            View::Oscilloscope => {
-                let gain = 10_f32.powf(self.gain_db as f32 / 20.0);
-                self.oscilloscope.render(gain, inner, frame.buffer_mut());
+            View::Oscilloscope => self.oscilloscope.render(gain, inner, frame.buffer_mut()),
+            View::Lissajous => {
+                let trail = self.sample_rate as usize * lissajous::TRAIL_MS / 1000;
+                let figure = Lissajous {
+                    frames: self.history.latest(trail),
+                    gain,
+                    rotated: self.rotated,
+                };
+                frame.render_widget(figure, inner);
             }
         }
     }
 
     /// The views with their keys, with the current one highlighted.
+    ///
+    /// Shows only how to quit when there is no room for more.
     fn keys(&self, width: u16) -> Line<'static> {
         let mut line = Line::from(" ");
-        if width >= MIN_WIDTH_WITH_VIEWS {
-            for (index, view) in View::ALL.into_iter().enumerate() {
-                let text = Span::from(format!("{} {}", index + 1, view.name()));
-                line.push_span(if view == self.view {
-                    text.fg(Color::Reset).bold()
-                } else {
-                    text
-                });
-                line.push_span("  ");
-            }
+        for (index, view) in View::ALL.into_iter().enumerate() {
+            let text = Span::from(format!("{} {}", index + 1, view.name()));
+            line.push_span(if view == self.view {
+                text.fg(Color::Reset).bold()
+            } else {
+                text
+            });
+            line.push_span("  ");
+        }
+        if self.view == View::Lissajous {
+            line.push_span("r rotate  ");
         }
         line.push_span("q quit ");
-        line
+
+        // The title, both corners, and a bit of border in between.
+        if line.width() + TITLE.len() + 3 <= usize::from(width) {
+            line
+        } else {
+            Line::from(" q quit ")
+        }
     }
 
     /// Settings that differ from normal, so that they are never a surprise.
     fn state(&self) -> Line<'static> {
         let mut parts = Vec::new();
-        // Gain only changes the oscilloscope: the meters always show the real level.
-        if self.gain_db != 0 && self.view == View::Oscilloscope {
+        if self.gain_db != 0 && self.view.uses_gain() {
             parts.push(format!("gain {:+} dB", self.gain_db));
         }
         if self.frozen {
@@ -203,18 +229,31 @@ mod tests {
         terminal.backend().clone()
     }
 
-    #[test]
-    fn every_view_draws_at_any_size_without_panicking() {
+    /// One test per view, so that they run at the same time.
+    fn draw_at_any_size(view: View) {
         let mut ui = playing();
         press(&mut ui, KeyCode::Char('+'));
-        for view in View::ALL {
-            ui.view = view;
-            for width in 0..90 {
-                for height in 0..30 {
-                    draw(&ui, width, height);
-                }
+        ui.view = view;
+        for width in 0..90 {
+            for height in 0..30 {
+                draw(&ui, width, height);
             }
         }
+    }
+
+    #[test]
+    fn meters_draw_at_any_size_without_panicking() {
+        draw_at_any_size(View::Meters);
+    }
+
+    #[test]
+    fn oscilloscope_draws_at_any_size_without_panicking() {
+        draw_at_any_size(View::Oscilloscope);
+    }
+
+    #[test]
+    fn lissajous_draws_at_any_size_without_panicking() {
+        draw_at_any_size(View::Lissajous);
     }
 
     #[test]
@@ -237,7 +276,36 @@ mod tests {
         press(&mut ui, KeyCode::Tab);
         assert_eq!(ui.view, View::Oscilloscope);
         press(&mut ui, KeyCode::Tab);
+        assert_eq!(ui.view, View::Lissajous);
+        press(&mut ui, KeyCode::Tab);
         assert_eq!(ui.view, View::Meters);
+    }
+
+    #[test]
+    fn rotating_changes_only_the_lissajous_view() {
+        let mut ui = playing();
+        press(&mut ui, KeyCode::Char('r'));
+        assert!(!ui.rotated);
+
+        press(&mut ui, KeyCode::Char('3'));
+        let before = draw(&ui, 80, 24);
+        press(&mut ui, KeyCode::Char('r'));
+        assert_ne!(draw(&ui, 80, 24), before);
+        press(&mut ui, KeyCode::Char('r'));
+        assert_eq!(draw(&ui, 80, 24), before);
+    }
+
+    #[test]
+    fn keys_are_shown_when_they_fit() {
+        let mut ui = playing();
+        press(&mut ui, KeyCode::Char('3'));
+        let wide = draw(&ui, 80, 12).to_string();
+        for text in [" Lissajous ─", "1 Meters", "3 Lissajous", "r rotate"] {
+            assert!(wide.contains(text), "missing {text:?} in:\n{wide}");
+        }
+        let narrow = draw(&ui, 50, 12).to_string();
+        assert!(narrow.contains(" Lissajous ─") && narrow.contains("─ q quit"));
+        assert!(!narrow.contains("1 Meters"));
     }
 
     #[test]

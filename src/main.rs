@@ -2,6 +2,7 @@ mod app;
 mod audio;
 mod history;
 mod levels;
+mod lissajous;
 mod meters;
 mod oscilloscope;
 mod ui;
