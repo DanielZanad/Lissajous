@@ -9,12 +9,14 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType};
 
+use crate::analyzer::Analyzer;
 use crate::audio;
 use crate::history::History;
 use crate::levels::Levels;
 use crate::lissajous::{self, Lissajous};
 use crate::meters::Meters;
 use crate::oscilloscope::Oscilloscope;
+use crate::spectrum::Spectrum;
 
 const GAIN_STEP_DB: i32 = 3;
 const MAX_GAIN_DB: i32 = 36;
@@ -26,17 +28,24 @@ enum View {
     Meters,
     Oscilloscope,
     Lissajous,
+    Spectrum,
 }
 
 impl View {
     /// In key order: the first view is on key 1.
-    const ALL: [Self; 3] = [Self::Meters, Self::Oscilloscope, Self::Lissajous];
+    const ALL: [Self; 4] = [
+        Self::Meters,
+        Self::Oscilloscope,
+        Self::Lissajous,
+        Self::Spectrum,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Self::Meters => "Meters",
             Self::Oscilloscope => "Oscilloscope",
             Self::Lissajous => "Lissajous",
+            Self::Spectrum => "Spectrum",
         }
     }
 
@@ -63,6 +72,8 @@ pub struct Ui {
     history: History,
     meters: Meters,
     oscilloscope: Oscilloscope,
+    analyzer: Analyzer,
+    spectrum: Spectrum,
 }
 
 impl Ui {
@@ -78,6 +89,8 @@ impl Ui {
             history: History::new(sample_rate as usize / 4),
             meters: Meters::default(),
             oscilloscope: Oscilloscope::default(),
+            analyzer: Analyzer::new(sample_rate),
+            spectrum: Spectrum::default(),
         }
     }
 
@@ -93,6 +106,11 @@ impl Ui {
         }
         self.meters.update(Levels::per_channel(new_audio), elapsed);
         self.oscilloscope.update(&self.history, self.sample_rate);
+
+        let block = self.history.latest(self.analyzer.block_size());
+        let spacing = self.analyzer.spacing();
+        self.spectrum
+            .update(self.analyzer.analyze(block), spacing, elapsed);
     }
 
     /// Reacts to a key. Returns whether the user asked to quit.
@@ -134,7 +152,8 @@ impl Ui {
         let inner = block.inner(area).inner(Margin::new(1, 0));
 
         frame.render_widget(block, area);
-        let gain = 10_f32.powf(self.gain_db as f32 / 20.0);
+        let gain_db = self.gain_db as f32;
+        let gain = 10_f32.powf(gain_db / 20.0);
         match self.view {
             View::Meters => frame.render_widget(&self.meters, inner),
             View::Oscilloscope => self.oscilloscope.render(gain, inner, frame.buffer_mut()),
@@ -147,20 +166,35 @@ impl Ui {
                 };
                 frame.render_widget(figure, inner);
             }
+            View::Spectrum => self.spectrum.render(gain_db, inner, frame.buffer_mut()),
         }
     }
 
-    /// The views with their keys, with the current one highlighted.
-    ///
-    /// Shows only how to quit when there is no room for more.
+    /// The keys, in the longest version that fits next to the title.
     fn keys(&self, width: u16) -> Line<'static> {
+        // Leaves room for the title, both corners, and a bit of border in between.
+        let room = usize::from(width).saturating_sub(TITLE.len() + 3);
+        [true, false]
+            .map(|all_names| self.view_keys(all_names))
+            .into_iter()
+            .find(|line| line.width() <= room)
+            .unwrap_or_else(|| Line::from(" q quit "))
+    }
+
+    /// The views with their keys, with the current one highlighted. The others can be
+    /// shown without their names to save space.
+    fn view_keys(&self, all_names: bool) -> Line<'static> {
         let mut line = Line::from(" ");
         for (index, view) in View::ALL.into_iter().enumerate() {
-            let text = Span::from(format!("{} {}", index + 1, view.name()));
+            let key = index + 1;
             line.push_span(if view == self.view {
-                text.fg(Color::Reset).bold()
+                Span::from(format!("{key} {}", view.name()))
+                    .fg(Color::Reset)
+                    .bold()
+            } else if all_names {
+                Span::from(format!("{key} {}", view.name()))
             } else {
-                text
+                Span::from(key.to_string())
             });
             line.push_span("  ");
         }
@@ -168,13 +202,7 @@ impl Ui {
             line.push_span("r rotate  ");
         }
         line.push_span("q quit ");
-
-        // The title, both corners, and a bit of border in between.
-        if line.width() + TITLE.len() + 3 <= usize::from(width) {
-            line
-        } else {
-            Line::from(" q quit ")
-        }
+        line
     }
 
     /// Settings that differ from normal, so that they are never a surprise.
@@ -252,6 +280,11 @@ mod tests {
     }
 
     #[test]
+    fn spectrum_draws_at_any_size_without_panicking() {
+        draw_at_any_size(View::Spectrum);
+    }
+
+    #[test]
     fn lissajous_draws_at_any_size_without_panicking() {
         draw_at_any_size(View::Lissajous);
     }
@@ -278,6 +311,8 @@ mod tests {
         press(&mut ui, KeyCode::Tab);
         assert_eq!(ui.view, View::Lissajous);
         press(&mut ui, KeyCode::Tab);
+        assert_eq!(ui.view, View::Spectrum);
+        press(&mut ui, KeyCode::Tab);
         assert_eq!(ui.view, View::Meters);
     }
 
@@ -296,16 +331,39 @@ mod tests {
     }
 
     #[test]
-    fn keys_are_shown_when_they_fit() {
+    fn keys_are_shortened_to_fit() {
         let mut ui = playing();
         press(&mut ui, KeyCode::Char('3'));
-        let wide = draw(&ui, 80, 12).to_string();
-        for text in [" Lissajous ─", "1 Meters", "3 Lissajous", "r rotate"] {
-            assert!(wide.contains(text), "missing {text:?} in:\n{wide}");
+        for (width, expected) in [
+            (
+                100,
+                "─ 1 Meters  2 Oscilloscope  3 Lissajous  4 Spectrum  r rotate  q quit ╮",
+            ),
+            (80, "─ 1  2  3 Lissajous  4  r rotate  q quit ╮"),
+            (40, "─ q quit ╮"),
+        ] {
+            let screen = draw(&ui, width, 12).to_string();
+            for text in [" Lissajous ─", expected] {
+                assert!(screen.contains(text), "missing {text:?} in:\n{screen}");
+            }
         }
-        let narrow = draw(&ui, 50, 12).to_string();
-        assert!(narrow.contains(" Lissajous ─") && narrow.contains("─ q quit"));
-        assert!(!narrow.contains("1 Meters"));
+    }
+
+    #[test]
+    fn spectrum_shows_the_tones_that_are_playing() {
+        let mut ui = playing();
+        press(&mut ui, KeyCode::Char('4'));
+        let screen = draw(&ui, 80, 16).to_string();
+        assert!(screen.contains('█') && screen.contains("1k"), "{screen}");
+        // The tones are at 120 and 240 Hz, so the right side stays empty.
+        assert!(
+            screen
+                .lines()
+                .skip(1)
+                .take(12)
+                .all(|line| { line.chars().skip(50).take(25).all(|c| c == ' ') }),
+            "{screen}"
+        );
     }
 
     #[test]

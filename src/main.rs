@@ -1,3 +1,4 @@
+mod analyzer;
 mod app;
 mod audio;
 mod history;
@@ -5,6 +6,7 @@ mod levels;
 mod lissajous;
 mod meters;
 mod oscilloscope;
+mod spectrum;
 mod ui;
 
 use std::io::{self, IsTerminal};
