@@ -11,6 +11,7 @@ use ratatui::style::{Color, Style};
 use ratatui::widgets::Widget;
 
 use crate::levels::{Levels, SILENCE_DB, to_db};
+use crate::theme::{Rgb, Theme};
 
 /// The left end of the bars. The right end is 0 dB, the loudest possible level.
 const MIN_DB: f32 = -60.0;
@@ -21,6 +22,9 @@ const PEAK_FALL: f32 = 24.0;
 const PEAK_HOLD: Duration = Duration::from_millis(1500);
 /// Time constant of the RMS smoothing, in seconds.
 const RMS_SMOOTHING: f32 = 0.3;
+
+/// How bright the part between the RMS level and the peak is.
+const PEAK_BRIGHTNESS: f32 = 0.37;
 
 const MAX_BAR_HEIGHT: u16 = 4;
 const LABEL_WIDTH: u16 = 2;
@@ -88,15 +92,16 @@ impl Meter {
         to_db(self.mean_square.sqrt())
     }
 
-    fn render_bar(&self, area: Rect, buf: &mut Buffer) {
+    fn render_bar(&self, theme: &Theme, area: Rect, buf: &mut Buffer) {
         let rms_end = position(self.rms_db(), area.width);
         let peak_end = position(self.peak_db, area.width);
         let held_cell = (self.held_db > MIN_DB)
             .then(|| (position(self.held_db, area.width) as u16).min(area.width.saturating_sub(1)));
 
         for x in 0..area.width {
-            let (bright, dark) =
-                colors(MIN_DB * (1.0 - (f32::from(x) + 0.5) / f32::from(area.width)));
+            let db = MIN_DB * (1.0 - (f32::from(x) + 0.5) / f32::from(area.width));
+            let color = color(theme, db);
+            let (bright, dark) = (Color::from(color), color.dimmed(PEAK_BRIGHTNESS));
             let rms = eighths_filled(rms_end, x);
             let peak = eighths_filled(peak_end, x);
 
@@ -115,8 +120,8 @@ impl Meter {
     }
 }
 
-impl Widget for &Meters {
-    fn render(self, area: Rect, buf: &mut Buffer) {
+impl Meters {
+    pub fn render(&self, theme: &Theme, area: Rect, buf: &mut Buffer) {
         let area = area.intersection(buf.area);
         if area.is_empty() {
             return;
@@ -147,20 +152,20 @@ impl Widget for &Meters {
         };
         for (index, (meter, name)) in self.channels.iter().zip(["L", "R"]).enumerate() {
             let y = top + index as u16 * (bar_height + gap);
-            meter.render_bar(row(bars, y, bar_height), buf);
+            meter.render_bar(theme, row(bars, y, bar_height), buf);
 
             let middle = y + (bar_height - 1) / 2;
             name.render(row(labels, middle, 1), buf);
             format_db(meter.held_db).render(row(values, middle, 1), buf);
         }
         if scale_height > 0 {
-            render_scale(row(bars, top + used - 1, 1), buf);
+            render_scale(theme.labels, row(bars, top + used - 1, 1), buf);
         }
     }
 }
 
 /// Writes the dB numbers under the bars, skipping those that don't fit.
-fn render_scale(area: Rect, buf: &mut Buffer) {
+fn render_scale(color: Color, area: Rect, buf: &mut Buffer) {
     if area.is_empty() {
         return;
     }
@@ -178,7 +183,7 @@ fn render_scale(area: Rect, buf: &mut Buffer) {
             .saturating_sub(width / 2)
             .min(area.width.saturating_sub(width));
         if start + width <= free_until {
-            buf.set_string(area.x + start, area.y, label, Color::DarkGray);
+            buf.set_string(area.x + start, area.y, label, color);
             free_until = start.saturating_sub(1);
         }
     }
@@ -194,14 +199,15 @@ fn eighths_filled(end: f32, x: u16) -> usize {
     ((end - f32::from(x)).clamp(0.0, 1.0) * 8.0).round() as usize
 }
 
-/// Bright and dark colours for a level: green, then yellow, then red.
-fn colors(db: f32) -> (Color, Color) {
+/// The colour of a level, which warns when it gets loud.
+fn color(theme: &Theme, db: f32) -> Rgb {
+    let [normal, loud, too_loud] = theme.meters;
     if db < -18.0 {
-        (Color::Rgb(80, 220, 120), Color::Rgb(25, 80, 45))
+        normal
     } else if db < -6.0 {
-        (Color::Rgb(240, 200, 70), Color::Rgb(95, 75, 20))
+        loud
     } else {
-        (Color::Rgb(240, 80, 80), Color::Rgb(100, 25, 25))
+        too_loud
     }
 }
 

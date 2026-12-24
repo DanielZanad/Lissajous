@@ -12,6 +12,7 @@ use ratatui::style::{Color, Style};
 
 use crate::levels::{SILENCE_DB, to_db};
 use crate::pitch::{self, Band};
+use crate::theme::{Gradient, Theme};
 
 /// How much time one column shows.
 ///
@@ -24,15 +25,6 @@ const MAX_COLUMNS: usize = 1000;
 /// Levels below this are left empty.
 const MIN_DB: f32 = -80.0;
 
-/// Colours from quiet to loud, always getting brighter.
-const COLORS: [[f32; 3]; 6] = [
-    [18.0, 12.0, 45.0],
-    [75.0, 20.0, 115.0],
-    [160.0, 40.0, 110.0],
-    [230.0, 85.0, 60.0],
-    [250.0, 165.0, 40.0],
-    [252.0, 250.0, 170.0],
-];
 /// How many different colours are used. More look smoother, but neighbours are then
 /// rarely equal, and every change of colour has to be sent to the terminal.
 const SHADES: usize = 32;
@@ -86,7 +78,7 @@ impl Spectrogram {
     }
 
     /// Draws the newest columns that fit, with all levels raised by `gain_db`.
-    pub fn render(&self, gain_db: f32, area: Rect, buf: &mut Buffer) {
+    pub fn render(&self, theme: &Theme, gain_db: f32, area: Rect, buf: &mut Buffer) {
         if area.is_empty() {
             return;
         }
@@ -97,9 +89,10 @@ impl Spectrogram {
         let [picture, bottom] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(labels_height)]).areas(right);
 
-        self.render_picture(gain_db, picture, buf);
+        self.render_picture(&theme.spectrogram, gain_db, picture, buf);
         if labels_width > 0 {
             render_frequencies(
+                theme.labels,
                 Rect {
                     height: picture.height,
                     ..left
@@ -107,12 +100,12 @@ impl Spectrogram {
                 buf,
             );
         }
-        render_seconds(bottom, buf);
+        render_seconds(theme.labels, bottom, buf);
     }
 
-    fn render_picture(&self, gain_db: f32, area: Rect, buf: &mut Buffer) {
+    fn render_picture(&self, colors: &Gradient, gain_db: f32, area: Rect, buf: &mut Buffer) {
         let shades: [Color; SHADES] =
-            std::array::from_fn(|index| color(index as f32 / (SHADES - 1) as f32));
+            std::array::from_fn(|index| colors.at(index as f32 / (SHADES - 1) as f32));
         // Every cell shows two bands, one above the other. From the top down.
         let bands: Vec<Band> = Band::split_scale(area.height * 2, self.spacing)
             .rev()
@@ -140,19 +133,8 @@ impl Spectrogram {
     }
 }
 
-/// The colour of a level from 0 (quiet) to 1 (loud).
-fn color(level: f32) -> Color {
-    let position = level * (COLORS.len() - 1) as f32;
-    let index = (position as usize).min(COLORS.len() - 2);
-    let blend = position - index as f32;
-    let [red, green, blue] = std::array::from_fn(|i| {
-        (COLORS[index][i] + (COLORS[index + 1][i] - COLORS[index][i]) * blend) as u8
-    });
-    Color::Rgb(red, green, blue)
-}
-
 /// Names some frequencies on the left, with at least one empty row in between.
-fn render_frequencies(area: Rect, buf: &mut Buffer) {
+fn render_frequencies(color: Color, area: Rect, buf: &mut Buffer) {
     let mut taken: Vec<u16> = Vec::new();
     for (frequency, name) in pitch::LABELS {
         let from_bottom = (pitch::position(frequency) * f32::from(area.height)) as u16;
@@ -160,14 +142,14 @@ fn render_frequencies(area: Rect, buf: &mut Buffer) {
         if row < area.height && taken.iter().all(|&other| other.abs_diff(row) >= 2) {
             // Right-aligned, with a space before the picture.
             let x = area.right() - 1 - name.len() as u16;
-            buf.set_string(x, area.y + row, name, Color::DarkGray);
+            buf.set_string(x, area.y + row, name, color);
             taken.push(row);
         }
     }
 }
 
 /// Writes below the picture how long ago each second was.
-fn render_seconds(area: Rect, buf: &mut Buffer) {
+fn render_seconds(color: Color, area: Rect, buf: &mut Buffer) {
     if area.is_empty() {
         return;
     }
@@ -179,7 +161,7 @@ fn render_seconds(area: Rect, buf: &mut Buffer) {
             return;
         }
         let x = area.right() - distance as u16;
-        buf.set_string(x, area.y, label, Color::DarkGray);
+        buf.set_string(x, area.y, label, color);
     }
 }
 
@@ -199,7 +181,7 @@ mod tests {
 
     fn render(spectrogram: &Spectrogram, gain_db: f32) -> Buffer {
         let mut buf = Buffer::empty(AREA);
-        spectrogram.render(gain_db, AREA, &mut buf);
+        spectrogram.render(&Theme::default(), gain_db, AREA, &mut buf);
         buf
     }
 
@@ -257,18 +239,6 @@ mod tests {
         // And they don't leak into the next column.
         spectrogram.update(&tone(1000.0, 0.0), SPACING, COLUMN_TIME);
         assert!(rows(&render(&spectrogram, 0.0), 79).is_empty());
-    }
-
-    #[test]
-    fn louder_is_brighter() {
-        let brightness = |level: f32| match color(level) {
-            Color::Rgb(red, green, blue) => {
-                0.21 * f32::from(red) + 0.72 * f32::from(green) + 0.07 * f32::from(blue)
-            }
-            other => panic!("unexpected colour {other:?}"),
-        };
-        let levels: Vec<f32> = (0..=50).map(|i| brightness(i as f32 / 50.0)).collect();
-        assert!(levels.is_sorted(), "{levels:?}");
     }
 
     #[test]

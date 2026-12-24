@@ -2,15 +2,18 @@
 
 use std::time::Duration;
 
+use clap::ValueEnum;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType};
+use serde::Deserialize;
 
 use crate::analyzer::Analyzer;
 use crate::audio;
+use crate::config::Config;
 use crate::dashboard;
 use crate::history::History;
 use crate::levels::Levels;
@@ -19,15 +22,18 @@ use crate::meters::Meters;
 use crate::oscilloscope::Oscilloscope;
 use crate::spectrogram::Spectrogram;
 use crate::spectrum::Spectrum;
+use crate::theme::{Colors, Preset, Theme};
 
 const GAIN_STEP_DB: i32 = 3;
-const MAX_GAIN_DB: i32 = 36;
+pub const MAX_GAIN_DB: i32 = 36;
 
 const TITLE: &str = " Lissajous ";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
 pub enum View {
     Meters,
+    #[default]
     Oscilloscope,
     Lissajous,
     Spectrum,
@@ -83,6 +89,11 @@ pub struct Ui {
     gain_db: i32,
     /// Whether the Lissajous figure is turned by 45°.
     rotated: bool,
+    /// All themes to choose from, with their names.
+    themes: Vec<(&'static str, Theme)>,
+    /// The current theme, and the one we started with.
+    theme: usize,
+    first_theme: usize,
     history: History,
     meters: Meters,
     oscilloscope: Oscilloscope,
@@ -92,19 +103,35 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn new(device_name: &str, sample_rate: u32) -> Self {
+    pub fn new(device_name: &str, sample_rate: u32, config: &Config) -> Self {
+        let mut themes: Vec<_> = Preset::value_variants()
+            .iter()
+            .map(|preset| (preset.name(), preset.theme()))
+            .collect();
+        if config.colors != Colors::default() {
+            themes.insert(0, ("custom", config.theme.theme().with(&config.colors)));
+        }
+        let first_theme = themes
+            .iter()
+            .position(|(name, _)| *name == "custom" || *name == config.theme.name())
+            .unwrap_or(0);
+
+        let analyzer = Analyzer::new(sample_rate, config.fft_size);
         Self {
             source: format!("{device_name} ({sample_rate} Hz)"),
             sample_rate,
-            view: View::Oscilloscope,
+            view: config.view,
             frozen: false,
-            gain_db: 0,
-            rotated: false,
-            // A quarter of a second.
-            history: History::new(sample_rate as usize / 4),
+            gain_db: config.gain,
+            rotated: config.rotate,
+            themes,
+            theme: first_theme,
+            first_theme,
+            // A quarter of a second, or more if the analyzer needs it.
+            history: History::new((sample_rate as usize / 4).max(analyzer.block_size())),
             meters: Meters::default(),
             oscilloscope: Oscilloscope::default(),
-            analyzer: Analyzer::new(sample_rate),
+            analyzer,
             spectrum: Spectrum::default(),
             spectrogram: Spectrogram::default(),
         }
@@ -141,6 +168,7 @@ impl Ui {
             // "=" is "+" without Shift on many keyboards.
             KeyCode::Char('+' | '=') => self.change_gain(GAIN_STEP_DB),
             KeyCode::Char('-') => self.change_gain(-GAIN_STEP_DB),
+            KeyCode::Char('t') => self.theme = (self.theme + 1) % self.themes.len(),
             KeyCode::Char('r') if self.view.can_rotate() => self.rotated = !self.rotated,
             KeyCode::Char(digit @ '1'..='9') => {
                 let index = digit as usize - '1' as usize;
@@ -157,11 +185,15 @@ impl Ui {
         self.gain_db = (self.gain_db + change).clamp(-MAX_GAIN_DB, MAX_GAIN_DB);
     }
 
+    fn theme(&self) -> &Theme {
+        &self.themes[self.theme].1
+    }
+
     pub fn draw(&self, frame: &mut Frame) {
         let area = frame.area();
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
-            .border_style(Style::new().fg(Color::DarkGray))
+            .border_style(Style::new().fg(self.theme().labels))
             .title_top(Line::from(TITLE).bold())
             .title_top(self.keys(area.width).alignment(Alignment::Right))
             .title_bottom(format!(" {} ", self.source))
@@ -173,25 +205,40 @@ impl Ui {
     }
 
     fn draw_view(&self, view: View, area: Rect, frame: &mut Frame) {
+        let theme = self.theme();
         let gain_db = self.gain_db as f32;
         let gain = 10_f32.powf(gain_db / 20.0);
         match view {
-            View::Meters => frame.render_widget(&self.meters, area),
-            View::Oscilloscope => self.oscilloscope.render(gain, area, frame.buffer_mut()),
+            View::Meters => self.meters.render(theme, area, frame.buffer_mut()),
+            View::Oscilloscope => {
+                self.oscilloscope
+                    .render(theme, gain, area, frame.buffer_mut());
+            }
             View::Lissajous => {
                 let trail = self.sample_rate as usize * lissajous::TRAIL_MS / 1000;
                 let figure = Lissajous {
                     frames: self.history.latest(trail),
                     gain,
                     rotated: self.rotated,
+                    theme,
                 };
                 frame.render_widget(figure, area);
             }
-            View::Spectrum => self.spectrum.render(gain_db, area, frame.buffer_mut()),
-            View::Spectrogram => self.spectrogram.render(gain_db, area, frame.buffer_mut()),
+            View::Spectrum => self
+                .spectrum
+                .render(theme, gain_db, area, frame.buffer_mut()),
+            View::Spectrogram => {
+                self.spectrogram
+                    .render(theme, gain_db, area, frame.buffer_mut());
+            }
             View::Dashboard => {
                 for (view, panel) in dashboard::panels(area) {
-                    let area = dashboard::render_title(view.name(), panel, frame.buffer_mut());
+                    let area = dashboard::render_title(
+                        view.name(),
+                        theme.labels,
+                        panel,
+                        frame.buffer_mut(),
+                    );
                     self.draw_view(view, area, frame);
                 }
             }
@@ -239,6 +286,9 @@ impl Ui {
         if self.gain_db != 0 && self.view.uses_gain() {
             parts.push(format!("gain {:+} dB", self.gain_db));
         }
+        if self.theme != self.first_theme {
+            parts.push(format!("theme {}", self.themes[self.theme].0));
+        }
         if self.frozen {
             parts.push("frozen".to_owned());
         }
@@ -270,7 +320,11 @@ mod tests {
     }
 
     fn playing() -> Ui {
-        let mut ui = Ui::new("Test speaker", RATE);
+        playing_with(&Config::default())
+    }
+
+    fn playing_with(config: &Config) -> Ui {
+        let mut ui = Ui::new("Test speaker", RATE, config);
         ui.update(&tone(), Duration::from_secs(5));
         ui
     }
@@ -439,6 +493,60 @@ mod tests {
             press(&mut ui, KeyCode::Char('-'));
         }
         assert!(draw(&ui, 80, 12).to_string().contains("gain -36 dB"));
+    }
+
+    #[test]
+    fn config_is_used_from_the_start() {
+        let config: Config =
+            toml::from_str("view = 'dashboard'\ngain = 6\nrotate = true\nfft_size = 8192").unwrap();
+        let ui = playing_with(&config);
+        assert_eq!(ui.view, View::Dashboard);
+        assert!(ui.rotated);
+        assert_eq!(ui.analyzer.block_size(), 8192);
+        assert!(draw(&ui, 80, 12).to_string().contains("gain +6 dB"));
+        // The audio history must be long enough, also at low sample rates.
+        let mut slow = Ui::new("Test speaker", 8000, &config);
+        slow.update(&[[0.5; 2]; 10_000], Duration::from_secs(1));
+        assert_eq!(slow.history.latest(8192).len(), 8192);
+    }
+
+    #[test]
+    fn themes_change_every_view_and_come_around() {
+        for &view in &View::ALL {
+            let mut ui = playing();
+            ui.view = view;
+            let first = draw(&ui, 80, 24);
+            assert!(!first.to_string().contains("theme"));
+            let mut seen = vec![first.clone()];
+            for preset in &Preset::value_variants()[1..] {
+                press(&mut ui, KeyCode::Char('t'));
+                let screen = draw(&ui, 80, 24);
+                let name = format!("theme {}", preset.name());
+                assert!(screen.to_string().contains(&name), "{screen}");
+                let colors = |screen: &TestBackend| -> Vec<Color> {
+                    let inside = screen.buffer().content()[80..80 * 23].iter();
+                    inside.map(|cell| cell.fg).collect()
+                };
+                assert!(
+                    seen.iter().all(|other| colors(other) != colors(&screen)),
+                    "{view:?}"
+                );
+                seen.push(screen);
+            }
+            press(&mut ui, KeyCode::Char('t'));
+            assert_eq!(draw(&ui, 80, 24), first);
+        }
+    }
+
+    #[test]
+    fn starts_with_the_configured_theme() {
+        let fire: Config = toml::from_str("theme = 'fire'").unwrap();
+        assert_eq!(*playing_with(&fire).theme(), Preset::Fire.theme());
+
+        let custom: Config = toml::from_str("theme = 'fire'\ncolors.left = '#010203'").unwrap();
+        let ui = playing_with(&custom);
+        assert_eq!(*ui.theme(), Preset::Fire.theme().with(&custom.colors));
+        assert_ne!(*ui.theme(), Preset::Fire.theme());
     }
 
     #[test]

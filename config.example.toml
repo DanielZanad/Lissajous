@@ -1,0 +1,47 @@
+# Settings for Lissajous.
+#
+# Copy this file to ~/.config/lissajous/config.toml, and remove the "#" in front of the
+# settings you want to change. The values below are the defaults.
+
+# The output to listen to. Part of its name is enough: see `lissajous --list-devices`.
+# Without this setting, it is the default output of the system.
+#device = "speaker"
+
+# The view to start with: meters, oscilloscope, lissajous, spectrum, spectrogram or
+# dashboard.
+#view = "oscilloscope"
+
+# The colours: default, phosphor, fire, ocean or mono. Press "t" to try them.
+#theme = "default"
+
+# Makes the picture larger (up to 36) or smaller (down to -36), in dB.
+#gain = 0
+
+# Whether to turn the Lissajous figure by 45°, so that mono sound is a vertical line.
+#rotate = false
+
+# How much sound the spectrum and the spectrogram analyse at once: 512, 1024, 2048, 4096
+# or 8192 samples. Larger separates low notes better, but reacts more slowly. Without
+# this setting, it is about 40 ms: 2048 samples for most devices.
+#fft_size = 2048
+
+# Changes single colours of the theme.
+#[colors]
+
+# The two waves of the oscilloscope.
+#left = "#5ac8fa"
+#right = "#fa96c8"
+
+#lissajous = "#78faaa"
+
+# From the bottom to the top of the bars. Any number of colours.
+#spectrum = ["#4682f0", "#fa78be"]
+
+# From quiet to loud. Any number of colours.
+#spectrogram = ["#120c2d", "#4b1473", "#a0286e", "#e6553c", "#faa528", "#fcfaaa"]
+
+# Normal, loud, and close to the maximum.
+#meters = ["#50dc78", "#f0c846", "#f05050"]
+
+# Borders, names and scales. Without this setting, it is the dark grey of your terminal.
+#labels = "#666666"
