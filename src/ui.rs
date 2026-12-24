@@ -4,18 +4,20 @@ use std::time::Duration;
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::layout::{Alignment, Margin};
+use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType};
 
 use crate::analyzer::Analyzer;
 use crate::audio;
+use crate::dashboard;
 use crate::history::History;
 use crate::levels::Levels;
 use crate::lissajous::{self, Lissajous};
 use crate::meters::Meters;
 use crate::oscilloscope::Oscilloscope;
+use crate::spectrogram::Spectrogram;
 use crate::spectrum::Spectrum;
 
 const GAIN_STEP_DB: i32 = 3;
@@ -24,20 +26,25 @@ const MAX_GAIN_DB: i32 = 36;
 const TITLE: &str = " Lissajous ";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum View {
+pub enum View {
     Meters,
     Oscilloscope,
     Lissajous,
     Spectrum,
+    Spectrogram,
+    /// Several of the others at once.
+    Dashboard,
 }
 
 impl View {
     /// In key order: the first view is on key 1.
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 6] = [
         Self::Meters,
         Self::Oscilloscope,
         Self::Lissajous,
         Self::Spectrum,
+        Self::Spectrogram,
+        Self::Dashboard,
     ];
 
     fn name(self) -> &'static str {
@@ -46,12 +53,19 @@ impl View {
             Self::Oscilloscope => "Oscilloscope",
             Self::Lissajous => "Lissajous",
             Self::Spectrum => "Spectrum",
+            Self::Spectrogram => "Spectrogram",
+            Self::Dashboard => "Dashboard",
         }
     }
 
     /// Whether the gain changes this view. The meters always show the real level.
     fn uses_gain(self) -> bool {
         self != Self::Meters
+    }
+
+    /// Whether this view shows the Lissajous figure, which can be rotated.
+    fn can_rotate(self) -> bool {
+        matches!(self, Self::Lissajous | Self::Dashboard)
     }
 
     fn next(self) -> Self {
@@ -74,6 +88,7 @@ pub struct Ui {
     oscilloscope: Oscilloscope,
     analyzer: Analyzer,
     spectrum: Spectrum,
+    spectrogram: Spectrogram,
 }
 
 impl Ui {
@@ -91,6 +106,7 @@ impl Ui {
             oscilloscope: Oscilloscope::default(),
             analyzer: Analyzer::new(sample_rate),
             spectrum: Spectrum::default(),
+            spectrogram: Spectrogram::default(),
         }
     }
 
@@ -109,8 +125,9 @@ impl Ui {
 
         let block = self.history.latest(self.analyzer.block_size());
         let spacing = self.analyzer.spacing();
-        self.spectrum
-            .update(self.analyzer.analyze(block), spacing, elapsed);
+        let amplitudes = self.analyzer.analyze(block);
+        self.spectrum.update(amplitudes, spacing, elapsed);
+        self.spectrogram.update(amplitudes, spacing, elapsed);
     }
 
     /// Reacts to a key. Returns whether the user asked to quit.
@@ -124,7 +141,7 @@ impl Ui {
             // "=" is "+" without Shift on many keyboards.
             KeyCode::Char('+' | '=') => self.change_gain(GAIN_STEP_DB),
             KeyCode::Char('-') => self.change_gain(-GAIN_STEP_DB),
-            KeyCode::Char('r') if self.view == View::Lissajous => self.rotated = !self.rotated,
+            KeyCode::Char('r') if self.view.can_rotate() => self.rotated = !self.rotated,
             KeyCode::Char(digit @ '1'..='9') => {
                 let index = digit as usize - '1' as usize;
                 if let Some(&view) = View::ALL.get(index) {
@@ -152,11 +169,15 @@ impl Ui {
         let inner = block.inner(area).inner(Margin::new(1, 0));
 
         frame.render_widget(block, area);
+        self.draw_view(self.view, inner, frame);
+    }
+
+    fn draw_view(&self, view: View, area: Rect, frame: &mut Frame) {
         let gain_db = self.gain_db as f32;
         let gain = 10_f32.powf(gain_db / 20.0);
-        match self.view {
-            View::Meters => frame.render_widget(&self.meters, inner),
-            View::Oscilloscope => self.oscilloscope.render(gain, inner, frame.buffer_mut()),
+        match view {
+            View::Meters => frame.render_widget(&self.meters, area),
+            View::Oscilloscope => self.oscilloscope.render(gain, area, frame.buffer_mut()),
             View::Lissajous => {
                 let trail = self.sample_rate as usize * lissajous::TRAIL_MS / 1000;
                 let figure = Lissajous {
@@ -164,9 +185,16 @@ impl Ui {
                     gain,
                     rotated: self.rotated,
                 };
-                frame.render_widget(figure, inner);
+                frame.render_widget(figure, area);
             }
-            View::Spectrum => self.spectrum.render(gain_db, inner, frame.buffer_mut()),
+            View::Spectrum => self.spectrum.render(gain_db, area, frame.buffer_mut()),
+            View::Spectrogram => self.spectrogram.render(gain_db, area, frame.buffer_mut()),
+            View::Dashboard => {
+                for (view, panel) in dashboard::panels(area) {
+                    let area = dashboard::render_title(view.name(), panel, frame.buffer_mut());
+                    self.draw_view(view, area, frame);
+                }
+            }
         }
     }
 
@@ -198,7 +226,7 @@ impl Ui {
             });
             line.push_span("  ");
         }
-        if self.view == View::Lissajous {
+        if self.view.can_rotate() {
             line.push_span("r rotate  ");
         }
         line.push_span("q quit ");
@@ -285,6 +313,16 @@ mod tests {
     }
 
     #[test]
+    fn spectrogram_draws_at_any_size_without_panicking() {
+        draw_at_any_size(View::Spectrogram);
+    }
+
+    #[test]
+    fn dashboard_draws_at_any_size_without_panicking() {
+        draw_at_any_size(View::Dashboard);
+    }
+
+    #[test]
     fn lissajous_draws_at_any_size_without_panicking() {
         draw_at_any_size(View::Lissajous);
     }
@@ -306,18 +344,21 @@ mod tests {
         assert_eq!(ui.view, View::Meters);
         press(&mut ui, KeyCode::Char('9'));
         assert_eq!(ui.view, View::Meters);
-        press(&mut ui, KeyCode::Tab);
-        assert_eq!(ui.view, View::Oscilloscope);
-        press(&mut ui, KeyCode::Tab);
-        assert_eq!(ui.view, View::Lissajous);
-        press(&mut ui, KeyCode::Tab);
-        assert_eq!(ui.view, View::Spectrum);
-        press(&mut ui, KeyCode::Tab);
-        assert_eq!(ui.view, View::Meters);
+        for expected in [
+            View::Oscilloscope,
+            View::Lissajous,
+            View::Spectrum,
+            View::Spectrogram,
+            View::Dashboard,
+            View::Meters,
+        ] {
+            press(&mut ui, KeyCode::Tab);
+            assert_eq!(ui.view, expected);
+        }
     }
 
     #[test]
-    fn rotating_changes_only_the_lissajous_view() {
+    fn rotating_changes_only_the_lissajous_figure() {
         let mut ui = playing();
         press(&mut ui, KeyCode::Char('r'));
         assert!(!ui.rotated);
@@ -336,10 +377,10 @@ mod tests {
         press(&mut ui, KeyCode::Char('3'));
         for (width, expected) in [
             (
-                100,
-                "─ 1 Meters  2 Oscilloscope  3 Lissajous  4 Spectrum  r rotate  q quit ╮",
+                120,
+                "─ 1 Meters  2 Oscilloscope  3 Lissajous  4 Spectrum  5 Spectrogram  6 Dashboard  r rotate  q quit ╮",
             ),
-            (80, "─ 1  2  3 Lissajous  4  r rotate  q quit ╮"),
+            (80, "─ 1  2  3 Lissajous  4  5  6  r rotate  q quit ╮"),
             (40, "─ q quit ╮"),
         ] {
             let screen = draw(&ui, width, 12).to_string();
@@ -364,6 +405,26 @@ mod tests {
                 .all(|line| { line.chars().skip(50).take(25).all(|c| c == ' ') }),
             "{screen}"
         );
+    }
+
+    #[test]
+    fn dashboard_shows_the_other_views() {
+        let mut ui = playing();
+        press(&mut ui, KeyCode::Char('6'));
+        let before = draw(&ui, 100, 40);
+        let screen = before.to_string();
+        for text in [
+            "─ Oscilloscope ─",
+            "─ Lissajous ─",
+            "─ Spectrum ─",
+            "─ Spectrogram ─",
+            "─ Meters ─",
+            "-0.9 dB",
+        ] {
+            assert!(screen.contains(text), "missing {text:?} in:\n{screen}");
+        }
+        press(&mut ui, KeyCode::Char('r'));
+        assert_ne!(draw(&ui, 100, 40), before);
     }
 
     #[test]

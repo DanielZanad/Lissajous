@@ -7,10 +7,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Color;
 
 use crate::levels::{SILENCE_DB, to_db};
+use crate::pitch::{self, Band};
 
-/// The frequencies from the left to the right edge, in Hz.
-const MIN_FREQUENCY: f32 = 30.0;
-const MAX_FREQUENCY: f32 = 18_000.0;
 /// The level at the bottom of the bars. The top is 0 dB.
 const MIN_DB: f32 = -80.0;
 
@@ -20,19 +18,6 @@ const RISE: f32 = 0.02;
 const FALL: f32 = 45.0;
 const PEAK_HOLD: f32 = 0.6;
 const PEAK_FALL: f32 = 30.0;
-
-/// Frequencies to name below the bars, the most useful first.
-const LABELS: [(f32, &str); 9] = [
-    (100.0, "100"),
-    (1000.0, "1k"),
-    (10_000.0, "10k"),
-    (300.0, "300"),
-    (3000.0, "3k"),
-    (50.0, "50"),
-    (500.0, "500"),
-    (5000.0, "5k"),
-    (200.0, "200"),
-];
 
 /// Partly filled cells, from empty to full in steps of one eighth.
 const EIGHTHS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
@@ -107,38 +92,18 @@ impl Spectrum {
             Layout::vertical([Constraint::Fill(1), Constraint::Length(labels_height)]).areas(area);
 
         let layout = BarLayout::new(bars);
-        for index in 0..layout.count {
-            let range = layout.frequency(index)..layout.frequency(index + 1);
-            let db = self.highest(range.clone(), |level| level.db) + gain_db;
-            let peak_db = self.highest(range, |level| level.peak_db) + gain_db;
+        for (index, band) in (0..).zip(Band::split_scale(layout.count, self.spacing)) {
+            let highest = |db: fn(&Level) -> f32| {
+                band.highest(&self.levels, db).unwrap_or(SILENCE_DB) + gain_db
+            };
+            let (db, peak_db) = (highest(|level| level.db), highest(|level| level.peak_db));
             render_bar(db, peak_db, layout.bar(index), buf);
         }
         render_labels(&layout, labels, buf);
     }
-
-    /// The highest value among the frequencies in a range.
-    fn highest(&self, range: std::ops::Range<f32>, value: fn(&Level) -> f32) -> f32 {
-        let Some(last) = self.levels.len().checked_sub(1) else {
-            return SILENCE_DB;
-        };
-        // Bass bars are narrower than the spacing, so there may be nothing inside.
-        // The value between the two nearest frequencies fills those gaps smoothly.
-        let center = ((range.start * range.end).sqrt() / self.spacing).min(last as f32);
-        let below = center as usize;
-        let above = (below + 1).min(last);
-        let between = value(&self.levels[below])
-            + (value(&self.levels[above]) - value(&self.levels[below])) * center.fract();
-
-        let first = ((range.start / self.spacing).ceil() as usize).min(last);
-        let end = ((range.end / self.spacing).ceil() as usize).clamp(first, last + 1);
-        self.levels[first..end]
-            .iter()
-            .map(value)
-            .fold(between, f32::max)
-    }
 }
 
-/// Divides an area into bars, spread evenly by pitch and not by Hertz, as we hear them.
+/// Divides an area into bars of equal width.
 struct BarLayout {
     area: Rect,
     bar_width: u16,
@@ -168,12 +133,6 @@ impl BarLayout {
         }
     }
 
-    /// The lowest frequency of a bar, which is where the one before it ends.
-    fn frequency(&self, index: u16) -> f32 {
-        let position = f32::from(index) / f32::from(self.count);
-        MIN_FREQUENCY * (MAX_FREQUENCY / MIN_FREQUENCY).powf(position)
-    }
-
     fn bar(&self, index: u16) -> Rect {
         Rect {
             x: self.area.x + index * (self.bar_width + self.gap),
@@ -184,8 +143,7 @@ impl BarLayout {
 
     /// The middle column of the bar that contains a frequency.
     fn column(&self, frequency: f32) -> u16 {
-        let position = (frequency / MIN_FREQUENCY).ln() / (MAX_FREQUENCY / MIN_FREQUENCY).ln();
-        let index = (position * f32::from(self.count)) as u16;
+        let index = (pitch::position(frequency) * f32::from(self.count)) as u16;
         self.bar(index).x + self.bar_width / 2
     }
 }
@@ -227,7 +185,7 @@ fn render_labels(layout: &BarLayout, area: Rect, buf: &mut Buffer) {
         return;
     }
     let mut taken: Vec<(u16, u16)> = Vec::new();
-    for (frequency, name) in LABELS {
+    for (frequency, name) in pitch::LABELS {
         let width = name.len() as u16;
         let start = layout
             .column(frequency)
@@ -359,7 +317,10 @@ mod tests {
             Spectrum::default().render(0.0, area, &mut buf);
             let line: String = (0..width).map(|x| buf[(x, 4)].symbol()).collect();
             for word in line.split_whitespace() {
-                assert!(LABELS.iter().any(|(_, name)| *name == word), "{line:?}");
+                assert!(
+                    pitch::LABELS.iter().any(|(_, name)| *name == word),
+                    "{line:?}"
+                );
             }
         }
     }

@@ -20,13 +20,13 @@
 
 Lissajous is a real-time audio visualizer written in Rust. It listens to whatever your PC is playing (music, a video, a game) and draws it live as waves, spectrum bars and moving shapes, using only text characters.
 
-> **Status:** early development. It can already show whatever your PC is playing as a Lissajous figure, an oscilloscope, a frequency spectrum and level meters; the spectrogram comes next. See the [roadmap](#roadmap).
+> **Status:** early development. It can already show whatever your PC is playing in all the views below, one at a time or together on a dashboard; configuration and themes come next. See the [roadmap](#roadmap).
 
 ## The name
 
 Draw the left audio channel on the X axis and the right one on the Y axis, and stereo sound becomes a moving shape: a [Lissajous curve](https://en.wikipedia.org/wiki/Lissajous_curve). The figure above is what two pure tones in a 3:2 ratio, a perfect fifth, look like.
 
-## Planned features
+## Features
 
 | View | What it shows |
 | --- | --- |
@@ -35,11 +35,12 @@ Draw the left audio channel on the X axis and the right one on the Y axis, and s
 | **Lissajous** | The stereo image as a moving shape |
 | **Spectrogram** | How frequencies change over time, in colour |
 | **Meters** | Loudness per channel |
+| **Dashboard** | Several views at once, as many as fit the window |
 
 - **No audio setup:** it finds your current output by itself and doesn't use the microphone.
 - **Smooth and light:** designed for 60 FPS with low CPU use.
 - **At home in tiling window managers:** adapts to any window size and is fully keyboard-driven.
-- **Customisable:** colour themes and a simple config file.
+- **Customisable (planned):** colour themes and a simple config file.
 
 ## How it works
 
@@ -67,7 +68,7 @@ Linux sound servers offer a "monitor" for each output: a live copy of what it is
 - [x] Oscilloscope
 - [x] Lissajous
 - [x] Spectrum
-- [ ] Spectrogram and dashboard
+- [x] Spectrogram and dashboard
 - [ ] Configuration and themes
 - [ ] Polish and AUR package
 
@@ -81,7 +82,8 @@ Then play some music.
 
 | Key | Action |
 | --- | --- |
-| `1` / `2` / `3` / `4` | Meters / oscilloscope / Lissajous / spectrum |
+| `1` / `2` / `3` | Meters / oscilloscope / Lissajous |
+| `4` / `5` / `6` | Spectrum / spectrogram / dashboard |
 | `Tab` | Next view |
 | `+` / `-` | Make the picture larger or smaller (not the meters) |
 | `r` | Turn the Lissajous figure by 45° |

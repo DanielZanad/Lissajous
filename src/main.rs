@@ -1,11 +1,14 @@
 mod analyzer;
 mod app;
 mod audio;
+mod dashboard;
 mod history;
 mod levels;
 mod lissajous;
 mod meters;
 mod oscilloscope;
+mod pitch;
+mod spectrogram;
 mod spectrum;
 mod ui;
 
